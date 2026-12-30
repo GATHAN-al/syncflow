@@ -1,0 +1,219 @@
+// use prisma-8
+
+capabilities {
+  +postgres15
+  +postgresDriver
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+model User {
+  id           sql.Cuid2 @id @onCreate(cuid(2))
+  name         String
+  email        String    @unique
+  passwordHash String?   @map("password_hash")
+  avatarUrl    String?   @map("avatar_url")
+  provider     String    @default("local")
+  createdAt    DateTime  @default(now()) @onCreate(now()) @map("created_at")
+  updatedAt    DateTime  @default(now()) @onCreate(now()) @onUpdate(now()) @map("updated_at")
+
+  refreshTokens RefreshToken[]
+  memberships   WorkspaceMember[]
+  createdTasks  Task[]            @relation("TaskCreator")
+  assignedTasks Task[]            @relation("TaskAssignee")
+  comments      Comment[]
+  activityLogs  ActivityLog[]
+  sentInvites   WorkspaceInvite[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        sql.Cuid2 @id @onCreate(cuid(2))
+  tokenHash String    @unique @map("token_hash")
+  userId    sql.Cuid2 @map("user_id")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @onCreate(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model Workspace {
+  id          sql.Cuid2 @id @onCreate(cuid(2))
+  name        String
+  slug        String    @unique
+  description String?
+  createdAt   DateTime  @default(now()) @onCreate(now()) @map("created_at")
+  updatedAt   DateTime  @default(now()) @onCreate(now()) @onUpdate(now()) @map("updated_at")
+
+  members      WorkspaceMember[]
+  invites      WorkspaceInvite[]
+  boards       Board[]
+  activityLogs ActivityLog[]
+
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  id          sql.Cuid2 @id @onCreate(cuid(2))
+  workspaceId sql.Cuid2 @map("workspace_id")
+  userId      sql.Cuid2 @map("user_id")
+  role        Role      @default(MEMBER)
+  joinedAt    DateTime  @default(now()) @onCreate(now()) @map("joined_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+  @@map("workspace_members")
+}
+
+model WorkspaceInvite {
+  id          sql.Cuid2 @id @onCreate(cuid(2))
+  workspaceId sql.Cuid2 @map("workspace_id")
+  email       String?
+  role        Role      @default(MEMBER)
+  tokenHash   String    @unique @map("token_hash")
+  invitedById sql.Cuid2 @map("invited_by_id")
+  expiresAt   DateTime  @map("expires_at")
+  acceptedAt  DateTime? @map("accepted_at")
+  createdAt   DateTime  @default(now()) @onCreate(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invitedBy User      @relation(fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([email])
+  @@map("workspace_invites")
+}
+
+model Board {
+  id          sql.Cuid2 @id @onCreate(cuid(2))
+  title       String
+  description String?
+  workspaceId sql.Cuid2 @map("workspace_id")
+  createdAt   DateTime  @default(now()) @onCreate(now()) @map("created_at")
+  updatedAt   DateTime  @default(now()) @onCreate(now()) @onUpdate(now()) @map("updated_at")
+
+  workspace    Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  columns      Column[]
+  labels       Label[]
+  activityLogs ActivityLog[]
+
+  @@index([workspaceId])
+  @@map("boards")
+}
+
+model Column {
+  id        sql.Cuid2 @id @onCreate(cuid(2))
+  title     String
+  position  Float
+  boardId   sql.Cuid2 @map("board_id")
+  createdAt DateTime  @default(now()) @onCreate(now()) @map("created_at")
+  updatedAt DateTime  @default(now()) @onCreate(now()) @onUpdate(now()) @map("updated_at")
+
+  board Board  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  tasks Task[]
+
+  @@index([boardId, position])
+  @@map("columns")
+}
+
+model Task {
+  id          sql.Cuid2    @id @onCreate(cuid(2))
+  title       String
+  description String?
+  position    Float
+  priority    TaskPriority @default(MEDIUM)
+  dueDate     DateTime?    @map("due_date")
+  columnId    sql.Cuid2    @map("column_id")
+  creatorId   sql.Cuid2?   @map("creator_id")
+  assigneeId  sql.Cuid2?   @map("assignee_id")
+  createdAt   DateTime     @default(now()) @onCreate(now()) @map("created_at")
+  updatedAt   DateTime     @default(now()) @onCreate(now()) @onUpdate(now()) @map("updated_at")
+
+  column   Column      @relation(fields: [columnId], references: [id], onDelete: Cascade)
+  creator  User?       @relation("TaskCreator", fields: [creatorId], references: [id], onDelete: SetNull)
+  assignee User?       @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  comments Comment[]
+  labels   TaskLabel[]
+
+  @@index([columnId, position])
+  @@index([assigneeId])
+  @@map("tasks")
+}
+
+model Label {
+  id      sql.Cuid2 @id @onCreate(cuid(2))
+  name    String
+  color   String
+  boardId sql.Cuid2 @map("board_id")
+
+  board Board       @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  tasks TaskLabel[]
+
+  @@unique([boardId, name])
+  @@map("labels")
+}
+
+model TaskLabel {
+  taskId  sql.Cuid2 @map("task_id")
+  labelId sql.Cuid2 @map("label_id")
+
+  task  Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  label Label @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, labelId])
+  @@map("task_labels")
+}
+
+model Comment {
+  id        sql.Cuid2 @id @onCreate(cuid(2))
+  content   String
+  taskId    sql.Cuid2 @map("task_id")
+  authorId  sql.Cuid2 @map("author_id")
+  createdAt DateTime  @default(now()) @onCreate(now()) @map("created_at")
+  updatedAt DateTime  @default(now()) @onCreate(now()) @onUpdate(now()) @map("updated_at")
+
+  task   Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  author User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@map("comments")
+}
+
+model ActivityLog {
+  id          sql.Cuid2  @id @onCreate(cuid(2))
+  action      String
+  entityType  String     @map("entity_type")
+  entityId    String     @map("entity_id")
+  metadata    Json(storage: jsonb)?
+  workspaceId sql.Cuid2  @map("workspace_id")
+  boardId     sql.Cuid2? @map("board_id")
+  userId      sql.Cuid2? @map("user_id")
+  createdAt   DateTime   @default(now()) @onCreate(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  board     Board?    @relation(fields: [boardId], references: [id], onDelete: SetNull)
+  user      User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt])
+  @@index([boardId, createdAt])
+  @@map("activity_logs")
+}
