@@ -1,0 +1,15 @@
+import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
+import { env } from '../config/env.js';
+
+export async function hashPassword(plainPassword: string): Promise<string> {
+  return bcrypt.hash(plainPassword, env.BCRYPT_SALT_ROUNDS);
+}
+
+export async function verifyPassword(plainPassword: string, passwordHash: string): Promise<boolean> {
+  return bcrypt.compare(plainPassword, passwordHash);
+}
+
+export function hashToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
