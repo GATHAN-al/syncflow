@@ -26,9 +26,11 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { toast } from '@/components/ui/toast';
 import { WorkspaceInvitesTab } from '@/components/workspaces/WorkspaceInvitesTab';
 import { WorkspaceMembersTab } from '@/components/workspaces/WorkspaceMembersTab';
 import { WorkspaceSettingsTab } from '@/components/workspaces/WorkspaceSettingsTab';
+import { useWorkspaceRealtime } from '@/hooks/useWorkspaceRealtime';
 import { getApiErrorMessage } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import {
@@ -65,6 +67,19 @@ function WorkspaceDetailContent() {
   const { user } = useAuth();
 
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
+
+  useWorkspaceRealtime({
+    workspaceId,
+    userId: user?.id ?? null,
+    onWorkspaceDeleted: () => {
+      toast.add({
+        title: 'Workspace deleted',
+        description: 'This workspace is no longer available.',
+        type: 'info',
+      });
+      router.replace('/workspaces');
+    },
+  });
 
   const workspaceQuery = useQuery({
     queryKey: workspaceKeys.detail(workspaceId),

@@ -14,11 +14,12 @@ interface RetryableRequestConfig extends InternalAxiosRequestConfig {
   _retry?: boolean;
 }
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 
 // Access token lives in memory only to limit XSS exposure;
 // the refresh token stays in an HttpOnly cookie managed by the server.
 let accessToken: string | null = null;
+let socketId: string | null = null;
 let refreshPromise: Promise<AuthSessionData | null> | null = null;
 
 type AuthCallbacks = {
@@ -34,6 +35,14 @@ export function getAccessToken(): string | null {
 
 export function setAccessToken(token: string | null): void {
   accessToken = token;
+}
+
+export function getSocketId(): string | null {
+  return socketId;
+}
+
+export function setSocketId(id: string | null): void {
+  socketId = id;
 }
 
 export function setAuthCallbacks(callbacks: AuthCallbacks): void {
@@ -93,8 +102,13 @@ export async function refreshSessionToken(): Promise<AuthSessionData | null> {
 }
 
 api.interceptors.request.use((config) => {
-  if (accessToken && !shouldBypassRefresh(config.url)) {
-    config.headers.set('Authorization', `Bearer ${accessToken}`);
+  if (!shouldBypassRefresh(config.url)) {
+    if (accessToken) {
+      config.headers.set('Authorization', `Bearer ${accessToken}`);
+    }
+    if (socketId) {
+      config.headers.set('X-Socket-Id', socketId);
+    }
   }
   return config;
 });

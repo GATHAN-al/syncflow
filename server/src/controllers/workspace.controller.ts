@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { emitWorkspaceChanged, getSocketIdFromRequest } from '../realtime/socket.js';
 import * as workspaceService from '../services/workspace.service.js';
 import { AppError } from '../utils/appError.js';
 import type {
@@ -73,6 +74,15 @@ export async function updateWorkspace(req: Request, res: Response): Promise<void
   const input = req.body as UpdateWorkspaceInput;
   const workspace = await workspaceService.updateWorkspace(workspaceId, req.user.id, input);
 
+  emitWorkspaceChanged(
+    {
+      workspaceId,
+      change: 'updated',
+      actorId: req.user.id,
+    },
+    getSocketIdFromRequest(req)
+  );
+
   res.status(200).json({
     success: true,
     data: { workspace },
@@ -82,6 +92,15 @@ export async function updateWorkspace(req: Request, res: Response): Promise<void
 export async function deleteWorkspace(req: Request, res: Response): Promise<void> {
   const workspaceId = getRequiredParam(req, 'workspaceId');
   await workspaceService.deleteWorkspace(workspaceId);
+
+  emitWorkspaceChanged(
+    {
+      workspaceId,
+      change: 'deleted',
+      actorId: req.user?.id ?? null,
+    },
+    getSocketIdFromRequest(req)
+  );
 
   res.status(200).json({
     success: true,
@@ -105,6 +124,15 @@ export async function updateMemberRole(req: Request, res: Response): Promise<voi
     input
   );
 
+  emitWorkspaceChanged(
+    {
+      workspaceId,
+      change: 'member_updated',
+      actorId: req.workspaceMember.userId,
+    },
+    getSocketIdFromRequest(req)
+  );
+
   res.status(200).json({
     success: true,
     data: { member },
@@ -124,6 +152,15 @@ export async function removeMember(req: Request, res: Response): Promise<void> {
     role: req.workspaceMember.role,
   });
 
+  emitWorkspaceChanged(
+    {
+      workspaceId,
+      change: 'member_removed',
+      actorId: req.workspaceMember.userId,
+    },
+    getSocketIdFromRequest(req)
+  );
+
   res.status(200).json({
     success: true,
     message: result.leftSelf
@@ -140,6 +177,15 @@ export async function createInvite(req: Request, res: Response): Promise<void> {
   const workspaceId = getRequiredParam(req, 'workspaceId');
   const input = req.body as CreateInviteInput;
   const result = await workspaceService.createInvite(workspaceId, req.user.id, input);
+
+  emitWorkspaceChanged(
+    {
+      workspaceId,
+      change: 'invite_changed',
+      actorId: req.user.id,
+    },
+    getSocketIdFromRequest(req)
+  );
 
   res.status(201).json({
     success: true,
@@ -166,6 +212,15 @@ export async function revokeInvite(req: Request, res: Response): Promise<void> {
   const inviteId = getRequiredParam(req, 'inviteId');
   await workspaceService.revokeInvite(workspaceId, inviteId, req.user.id);
 
+  emitWorkspaceChanged(
+    {
+      workspaceId,
+      change: 'invite_changed',
+      actorId: req.user.id,
+    },
+    getSocketIdFromRequest(req)
+  );
+
   res.status(200).json({
     success: true,
     message: 'Invite revoked successfully',
@@ -179,6 +234,15 @@ export async function acceptInvite(req: Request, res: Response): Promise<void> {
 
   const input = req.body as AcceptInviteInput;
   const workspace = await workspaceService.acceptInvite(req.user.id, input);
+
+  emitWorkspaceChanged(
+    {
+      workspaceId: workspace.id,
+      change: 'member_updated',
+      actorId: req.user.id,
+    },
+    getSocketIdFromRequest(req)
+  );
 
   res.status(200).json({
     success: true,

@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { emitCommentChanged, getSocketIdFromRequest } from '../realtime/socket.js';
 import * as commentService from '../services/comment.service.js';
 import { AppError } from '../utils/appError.js';
 import type {
@@ -33,6 +34,18 @@ export async function createComment(req: Request, res: Response): Promise<void> 
     taskId,
     req.user.id,
     input
+  );
+
+  emitCommentChanged(
+    {
+      workspaceId,
+      boardId,
+      taskId,
+      commentId: comment.id,
+      change: 'created',
+      actorId: req.user.id,
+    },
+    getSocketIdFromRequest(req)
   );
 
   res.status(201).json({
@@ -74,6 +87,18 @@ export async function updateComment(req: Request, res: Response): Promise<void> 
     input
   );
 
+  emitCommentChanged(
+    {
+      workspaceId,
+      boardId,
+      taskId,
+      commentId: comment.id,
+      change: 'updated',
+      actorId: req.user.id,
+    },
+    getSocketIdFromRequest(req)
+  );
+
   res.status(200).json({
     success: true,
     data: { comment },
@@ -94,6 +119,18 @@ export async function deleteComment(req: Request, res: Response): Promise<void> 
     userId: req.workspaceMember.userId,
     role: req.workspaceMember.role,
   });
+
+  emitCommentChanged(
+    {
+      workspaceId,
+      boardId,
+      taskId,
+      commentId,
+      change: 'deleted',
+      actorId: req.workspaceMember.userId,
+    },
+    getSocketIdFromRequest(req)
+  );
 
   res.status(200).json({
     success: true,

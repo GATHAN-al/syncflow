@@ -45,6 +45,7 @@ import {
   type FormEvent,
 } from 'react';
 import { BoardActivityDrawer } from '@/components/kanban/BoardActivityDrawer';
+import { BoardPresenceBar } from '@/components/kanban/BoardPresenceBar';
 import { KanbanColumn } from '@/components/kanban/KanbanColumn';
 import { KanbanTaskCard } from '@/components/kanban/KanbanTaskCard';
 import { ManageLabelsDialog } from '@/components/kanban/ManageLabelsDialog';
@@ -64,6 +65,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/toast';
+import { useBoardRealtime } from '@/hooks/useBoardRealtime';
 import { getApiErrorMessage } from '@/lib/api';
 import {
   createColumn,
@@ -190,7 +192,31 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
   const dragOriginRef = useRef<{ taskId: string; columnId: string; index: number } | null>(
     null
   );
+  const isDraggingRef = useRef(false);
   const pendingMovesRef = useRef(0);
+
+  const { connectionStatus, onlineUsers, flushDeferredBoardSync } = useBoardRealtime({
+    workspaceId,
+    boardId,
+    userId: user?.id ?? null,
+    isDraggingRef,
+    onBoardDeleted: () => {
+      toast.add({
+        title: 'Board deleted',
+        description: 'This board was deleted by another member.',
+        type: 'info',
+      });
+      router.replace(`/workspaces/${workspaceId}`);
+    },
+    onWorkspaceDeleted: () => {
+      toast.add({
+        title: 'Workspace deleted',
+        description: 'This workspace is no longer available.',
+        type: 'info',
+      });
+      router.replace('/workspaces');
+    },
+  });
 
   const [isAddingColumn, setIsAddingColumn] = useState(false);
   const [newColumnTitle, setNewColumnTitle] = useState('');
@@ -394,6 +420,9 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
     },
     onSettled: () => {
       pendingMovesRef.current = Math.max(0, pendingMovesRef.current - 1);
+      if (pendingMovesRef.current === 0) {
+        flushDeferredBoardSync();
+      }
     },
   });
 
@@ -458,6 +487,9 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
     },
     onSettled: () => {
       pendingMovesRef.current = Math.max(0, pendingMovesRef.current - 1);
+      if (pendingMovesRef.current === 0) {
+        flushDeferredBoardSync();
+      }
     },
   });
 
@@ -529,6 +561,7 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
       const columnId = rawId.slice(4);
       const col = currentBoard.columns.find((c) => c.id === columnId);
       if (!col) return;
+      isDraggingRef.current = true;
       setDragBoard(currentBoard);
       setActiveDrag({ type: 'column', column: col });
       return;
@@ -538,6 +571,7 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
       const taskId = rawId.slice(5);
       const located = findColumnByTaskId(currentBoard, taskId);
       if (!located) return;
+      isDraggingRef.current = true;
       dragOriginRef.current = {
         taskId,
         columnId: located.column.id,
@@ -601,17 +635,24 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
     const previousBoard = queryClient.getQueryData<BoardDetailDto>(boardKey);
     const origin = dragOriginRef.current;
 
+    isDraggingRef.current = false;
     setActiveDrag(null);
     setDragBoard(null);
     dragOriginRef.current = null;
 
-    if (!over || !workingBoard || isFilterActive) return;
+    if (!over || !workingBoard || isFilterActive) {
+      flushDeferredBoardSync();
+      return;
+    }
 
     const activeRawId = String(active.id);
     const overRawId = String(over.id);
 
     if (activeRawId.startsWith('col:')) {
-      if (!canManageBoard) return;
+      if (!canManageBoard) {
+        flushDeferredBoardSync();
+        return;
+      }
       const columnId = activeRawId.slice(4);
       let targetColumnId = getColumnIdFromDndId(overRawId);
 
@@ -620,13 +661,22 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
         targetColumnId = overTaskLocated?.column.id ?? null;
       }
 
-      if (!targetColumnId || targetColumnId === columnId) return;
+      if (!targetColumnId || targetColumnId === columnId) {
+        flushDeferredBoardSync();
+        return;
+      }
 
       const targetIndex = workingBoard.columns.findIndex((col) => col.id === targetColumnId);
-      if (targetIndex === -1) return;
+      if (targetIndex === -1) {
+        flushDeferredBoardSync();
+        return;
+      }
 
       const result = moveColumnInBoard(workingBoard, columnId, targetIndex);
-      if (!result.didChange) return;
+      if (!result.didChange) {
+        flushDeferredBoardSync();
+        return;
+      }
 
       queryClient.setQueryData(boardKey, result.nextBoard);
       pendingMovesRef.current += 1;
@@ -642,7 +692,10 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
     if (activeRawId.startsWith('task:')) {
       const taskId = activeRawId.slice(5);
       const previewLocated = findColumnByTaskId(workingBoard, taskId);
-      if (!previewLocated) return;
+      if (!previewLocated) {
+        flushDeferredBoardSync();
+        return;
+      }
 
       let targetColumnId = previewLocated.column.id;
       let targetIndex = previewLocated.taskIndex;
@@ -673,6 +726,7 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
         origin.columnId === targetColumnId &&
         origin.index === targetIndex
       ) {
+        flushDeferredBoardSync();
         return;
       }
 
@@ -680,9 +734,15 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
       const finalBoard = moved.nextBoard;
 
       const finalCol = finalBoard.columns.find((col) => col.id === targetColumnId);
-      if (!finalCol) return;
+      if (!finalCol) {
+        flushDeferredBoardSync();
+        return;
+      }
       const finalIdx = finalCol.tasks.findIndex((task) => task.id === taskId);
-      if (finalIdx === -1) return;
+      if (finalIdx === -1) {
+        flushDeferredBoardSync();
+        return;
+      }
 
       const prevTaskId = finalIdx > 0 ? finalCol.tasks[finalIdx - 1].id : null;
       const nextTaskId =
@@ -697,13 +757,18 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
         nextTaskId,
         previousBoard,
       });
+      return;
     }
+
+    flushDeferredBoardSync();
   }
 
   function handleDragCancel() {
+    isDraggingRef.current = false;
     setActiveDrag(null);
     setDragBoard(null);
     dragOriginRef.current = null;
+    flushDeferredBoardSync();
   }
 
   function handleAddColumnSubmit(e: FormEvent<HTMLFormElement>) {
@@ -827,7 +892,7 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0 space-y-1">
+        <div className="min-w-0 space-y-1.5">
           <Link
             href={`/workspaces/${workspaceId}`}
             className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
@@ -843,10 +908,17 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
               {baseBoard.description}
             </p>
           )}
-          <p className="text-xs text-muted-foreground">
-            {baseBoard.columns.length} columns · {totalTasks} tasks
-            {!canManageBoard && ' · Drag tasks to update status'}
-          </p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-0.5">
+            <p className="text-xs text-muted-foreground">
+              {baseBoard.columns.length} columns · {totalTasks} tasks
+              {!canManageBoard && ' · Drag tasks to update status'}
+            </p>
+            <BoardPresenceBar
+              connectionStatus={connectionStatus}
+              users={onlineUsers}
+              currentUserId={user?.id ?? ''}
+            />
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

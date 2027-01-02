@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { emitTaskChanged, getSocketIdFromRequest } from '../realtime/socket.js';
 import * as taskService from '../services/task.service.js';
 import { AppError } from '../utils/appError.js';
 import type {
@@ -35,6 +36,18 @@ export async function createTask(req: Request, res: Response): Promise<void> {
     columnId,
     req.user.id,
     input
+  );
+
+  emitTaskChanged(
+    {
+      workspaceId,
+      boardId,
+      taskId: task.id,
+      columnId: task.columnId,
+      change: 'created',
+      actorId: req.user.id,
+    },
+    getSocketIdFromRequest(req)
   );
 
   res.status(201).json({
@@ -87,6 +100,18 @@ export async function updateTask(req: Request, res: Response): Promise<void> {
     input
   );
 
+  emitTaskChanged(
+    {
+      workspaceId,
+      boardId,
+      taskId: task.id,
+      columnId: task.columnId,
+      change: 'updated',
+      actorId: req.user.id,
+    },
+    getSocketIdFromRequest(req)
+  );
+
   res.status(200).json({
     success: true,
     data: { task },
@@ -111,6 +136,19 @@ export async function moveTask(req: Request, res: Response): Promise<void> {
     input
   );
 
+  emitTaskChanged(
+    {
+      workspaceId,
+      boardId,
+      taskId: result.task.id,
+      columnId: result.task.columnId,
+      change: 'moved',
+      actorId: req.user.id,
+      rebalanced: result.rebalanced,
+    },
+    getSocketIdFromRequest(req)
+  );
+
   res.status(200).json({
     success: true,
     data: result,
@@ -127,6 +165,17 @@ export async function deleteTask(req: Request, res: Response): Promise<void> {
   const taskId = getRequiredParam(req, 'taskId');
 
   await taskService.deleteTask(workspaceId, boardId, taskId, req.user.id);
+
+  emitTaskChanged(
+    {
+      workspaceId,
+      boardId,
+      taskId,
+      change: 'deleted',
+      actorId: req.user.id,
+    },
+    getSocketIdFromRequest(req)
+  );
 
   res.status(200).json({
     success: true,
