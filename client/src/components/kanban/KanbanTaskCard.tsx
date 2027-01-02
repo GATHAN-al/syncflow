@@ -19,9 +19,15 @@ interface KanbanTaskCardProps {
   task: BoardTaskDto;
   onSelect: (task: BoardTaskDto) => void;
   isOverlay?: boolean;
+  dragDisabled?: boolean;
 }
 
-export function KanbanTaskCard({ task, onSelect, isOverlay = false }: KanbanTaskCardProps) {
+export function KanbanTaskCard({
+  task,
+  onSelect,
+  isOverlay = false,
+  dragDisabled = false,
+}: KanbanTaskCardProps) {
   const overdue = isDueDateOverdue(task.dueDate);
 
   return (
@@ -41,7 +47,11 @@ export function KanbanTaskCard({ task, onSelect, isOverlay = false }: KanbanTask
       className={cn(
         'group rounded-xl border bg-card p-3 text-left shadow-xs transition-colors outline-none select-none',
         'hover:border-foreground/25 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50',
-        isOverlay ? 'cursor-grabbing border-primary/40 shadow-lg ring-2 ring-primary/15' : 'cursor-grab active:cursor-grabbing'
+        isOverlay
+          ? 'cursor-grabbing border-primary/40 shadow-lg ring-2 ring-primary/15'
+          : dragDisabled
+            ? 'cursor-pointer'
+            : 'cursor-grab active:cursor-grabbing'
       )}
     >
       {task.labels.length > 0 && (
@@ -70,7 +80,10 @@ export function KanbanTaskCard({ task, onSelect, isOverlay = false }: KanbanTask
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge
             variant="outline"
-            className={cn('h-5 px-1.5 text-[10px] font-medium', getPriorityBadgeClass(task.priority))}
+            className={cn(
+              'h-5 px-1.5 text-[10px] font-medium',
+              getPriorityBadgeClass(task.priority)
+            )}
           >
             {getPriorityLabel(task.priority)}
           </Badge>
@@ -106,9 +119,14 @@ export function KanbanTaskCard({ task, onSelect, isOverlay = false }: KanbanTask
 interface SortableTaskCardProps {
   task: BoardTaskDto;
   onSelect: (task: BoardTaskDto) => void;
+  dragDisabled?: boolean;
 }
 
-export function SortableTaskCard({ task, onSelect }: SortableTaskCardProps) {
+export function SortableTaskCard({
+  task,
+  onSelect,
+  dragDisabled = false,
+}: SortableTaskCardProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({
       id: `task:${task.id}`,
@@ -117,6 +135,7 @@ export function SortableTaskCard({ task, onSelect }: SortableTaskCardProps) {
         taskId: task.id,
         columnId: task.columnId,
       },
+      disabled: dragDisabled,
     });
 
   const style = {
@@ -129,10 +148,10 @@ export function SortableTaskCard({ task, onSelect }: SortableTaskCardProps) {
       ref={setNodeRef}
       style={style}
       className={cn(isDragging && 'opacity-35')}
-      {...attributes}
-      {...listeners}
+      {...(dragDisabled ? {} : attributes)}
+      {...(dragDisabled ? {} : listeners)}
     >
-      <KanbanTaskCard task={task} onSelect={onSelect} />
+      <KanbanTaskCard task={task} onSelect={onSelect} dragDisabled={dragDisabled} />
     </div>
   );
 }

@@ -23,19 +23,34 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeftIcon,
   CircleAlertIcon,
+  HistoryIcon,
   Loader2Icon,
   PencilIcon,
   PlusIcon,
   RefreshCwIcon,
+  SearchIcon,
+  TagIcon,
   Trash2Icon,
   XIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
+import { BoardActivityDrawer } from '@/components/kanban/BoardActivityDrawer';
 import { KanbanColumn } from '@/components/kanban/KanbanColumn';
 import { KanbanTaskCard } from '@/components/kanban/KanbanTaskCard';
+import { ManageLabelsDialog } from '@/components/kanban/ManageLabelsDialog';
 import { TaskDialog } from '@/components/kanban/TaskDialog';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import {
@@ -56,11 +71,13 @@ import {
   deleteBoard,
   deleteColumn,
   fetchBoardDetail,
+  fetchTasks,
   kanbanKeys,
   moveColumnInBoard,
   moveTask,
   moveTaskInBoard,
   reorderColumn,
+  TASK_PRIORITY_OPTIONS,
   updateBoard,
   updateColumn,
   type UpdateBoardPayload,
@@ -71,6 +88,8 @@ import type {
   BoardDetailDto,
   BoardTaskDto,
   ColumnWithTasksDto,
+  TaskFilterParams,
+  TaskPriority,
 } from '@/types/kanban';
 
 type ActiveDragItem =
@@ -105,6 +124,7 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const dndId = useId();
+  const { user } = useAuth();
 
   const boardKey = useMemo(
     () => kanbanKeys.board(workspaceId, boardId),
@@ -127,6 +147,44 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
   const canManageBoard = myRole === 'OWNER' || myRole === 'ADMIN';
   const members = workspaceQuery.data?.members ?? [];
 
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [priorityFilter, setPriorityFilter] = useState<TaskPriority | ''>('');
+  const [assigneeFilter, setAssigneeFilter] = useState('');
+  const [labelFilter, setLabelFilter] = useState('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  const activeFilters = useMemo<TaskFilterParams>(() => {
+    const filters: TaskFilterParams = {};
+    if (debouncedSearch) filters.search = debouncedSearch;
+    if (priorityFilter) filters.priority = priorityFilter;
+    if (assigneeFilter) filters.assigneeId = assigneeFilter;
+    if (labelFilter) filters.labelId = labelFilter;
+    return filters;
+  }, [debouncedSearch, priorityFilter, assigneeFilter, labelFilter]);
+
+  const hasAppliedFilters = Boolean(
+    activeFilters.search ||
+      activeFilters.priority ||
+      activeFilters.assigneeId ||
+      activeFilters.labelId
+  );
+  const isFilterActive = Boolean(
+    searchInput.trim() || priorityFilter || assigneeFilter || labelFilter
+  );
+
+  const filteredTasksQuery = useQuery({
+    queryKey: kanbanKeys.boardTasks(workspaceId, boardId, activeFilters),
+    queryFn: () => fetchTasks(workspaceId, boardId, activeFilters),
+    enabled: Boolean(workspaceId && boardId && hasAppliedFilters),
+  });
+
   const [dragBoard, setDragBoard] = useState<BoardDetailDto | null>(null);
   const [activeDrag, setActiveDrag] = useState<ActiveDragItem | null>(null);
   const dragOriginRef = useRef<{ taskId: string; columnId: string; index: number } | null>(
@@ -140,6 +198,9 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
   const [taskDialogOpen, setTaskDialogOpen] = useState(false);
   const [taskDialogColumn, setTaskDialogColumn] = useState<ColumnWithTasksDto | null>(null);
   const [editingTask, setEditingTask] = useState<BoardTaskDto | null>(null);
+
+  const [manageLabelsOpen, setManageLabelsOpen] = useState(false);
+  const [activityDrawerOpen, setActivityDrawerOpen] = useState(false);
 
   const [editBoardOpen, setEditBoardOpen] = useState(false);
   const [boardTitleDraft, setBoardTitleDraft] = useState('');
@@ -196,16 +257,27 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
     });
   }, []);
 
+  async function invalidateActivity() {
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: kanbanKeys.boardActivity(workspaceId, boardId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: kanbanKeys.workspaceActivity(workspaceId),
+      }),
+    ]);
+  }
+
   const addColumnMutation = useMutation({
     mutationFn: (title: string) => createColumn(workspaceId, boardId, title),
     onSuccess: async () => {
       setNewColumnTitle('');
       setIsAddingColumn(false);
-      await queryClient.invalidateQueries({ queryKey: boardKey });
-      toast.add({
-        title: 'Column added',
-        type: 'success',
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: boardKey }),
+        invalidateActivity(),
+      ]);
+      toast.add({ title: 'Column added', type: 'success' });
     },
     onError: (err) => {
       toast.add({
@@ -220,11 +292,11 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
     mutationFn: ({ columnId, title }: { columnId: string; title: string }) =>
       updateColumn(workspaceId, boardId, columnId, title),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: boardKey });
-      toast.add({
-        title: 'Column renamed',
-        type: 'success',
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: boardKey }),
+        invalidateActivity(),
+      ]);
+      toast.add({ title: 'Column renamed', type: 'success' });
     },
     onError: (err) => {
       toast.add({
@@ -239,11 +311,14 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
     mutationFn: (columnId: string) => deleteColumn(workspaceId, boardId, columnId),
     onSuccess: async () => {
       setDeleteColumnTarget(null);
-      await queryClient.invalidateQueries({ queryKey: boardKey });
-      toast.add({
-        title: 'Column deleted',
-        type: 'info',
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: boardKey }),
+        queryClient.invalidateQueries({
+          queryKey: kanbanKeys.boardTasksRoot(workspaceId, boardId),
+        }),
+        invalidateActivity(),
+      ]);
+      toast.add({ title: 'Column deleted', type: 'info' });
     },
     onError: (err) => {
       toast.add({
@@ -258,7 +333,13 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
     mutationFn: ({ columnId, title }: { columnId: string; title: string }) =>
       createTask(workspaceId, boardId, columnId, { title, priority: 'MEDIUM' }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: boardKey });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: boardKey }),
+        queryClient.invalidateQueries({
+          queryKey: kanbanKeys.boardTasksRoot(workspaceId, boardId),
+        }),
+        invalidateActivity(),
+      ]);
     },
     onError: (err) => {
       toast.add({
@@ -297,6 +378,7 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
           await queryClient.invalidateQueries({ queryKey: boardKey });
         }
       }
+      await invalidateActivity();
     },
     onError: async (err, vars) => {
       if (pendingMovesRef.current === 1 && vars.previousBoard) {
@@ -341,7 +423,10 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
               };
             }
             const withoutMoved = col.tasks.filter((task) => task.id !== vars.taskId);
-            const updatedTasks = [...withoutMoved, { ...result.task, columnId: vars.targetColumnId }]
+            const updatedTasks = [
+              ...withoutMoved,
+              { ...result.task, columnId: vars.targetColumnId },
+            ]
               .map((task) => {
                 const posItem = posById.get(task.id);
                 return posItem
@@ -357,6 +442,7 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
           await queryClient.invalidateQueries({ queryKey: boardKey });
         }
       }
+      await invalidateActivity();
     },
     onError: async (err, vars) => {
       if (pendingMovesRef.current === 1 && vars.previousBoard) {
@@ -381,12 +467,10 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: boardKey }),
         queryClient.invalidateQueries({ queryKey: kanbanKeys.boards(workspaceId) }),
+        invalidateActivity(),
       ]);
       setEditBoardOpen(false);
-      toast.add({
-        title: 'Board updated',
-        type: 'success',
-      });
+      toast.add({ title: 'Board updated', type: 'success' });
     },
     onError: (err) => {
       setBoardEditError(getApiErrorMessage(err, 'Failed to update board.'));
@@ -398,7 +482,12 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
     onSuccess: async (message) => {
       setDeleteBoardOpen(false);
       queryClient.removeQueries({ queryKey: boardKey });
-      await queryClient.invalidateQueries({ queryKey: kanbanKeys.boards(workspaceId) });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: kanbanKeys.boards(workspaceId) }),
+        queryClient.invalidateQueries({
+          queryKey: kanbanKeys.workspaceActivity(workspaceId),
+        }),
+      ]);
       toast.add({
         title: 'Board deleted',
         description: message,
@@ -415,7 +504,22 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
     },
   });
 
+  function clearFilters() {
+    setSearchInput('');
+    setDebouncedSearch('');
+    setPriorityFilter('');
+    setAssigneeFilter('');
+    setLabelFilter('');
+  }
+
+  function handleLabelDeleted(deletedLabelId: string) {
+    if (labelFilter === deletedLabelId) {
+      setLabelFilter('');
+    }
+  }
+
   function handleDragStart(event: DragStartEvent) {
+    if (isFilterActive) return;
     const currentBoard = queryClient.getQueryData<BoardDetailDto>(boardKey) ?? boardQuery.data;
     if (!currentBoard) return;
 
@@ -446,7 +550,7 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
 
   function handleDragOver(event: DragOverEvent) {
     const { active, over } = event;
-    if (!over) return;
+    if (!over || isFilterActive) return;
 
     const activeRawId = String(active.id);
     const overRawId = String(over.id);
@@ -501,7 +605,7 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
     setDragBoard(null);
     dragOriginRef.current = null;
 
-    if (!over || !workingBoard) return;
+    if (!over || !workingBoard || isFilterActive) return;
 
     const activeRawId = String(active.id);
     const overRawId = String(over.id);
@@ -572,11 +676,9 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
         return;
       }
 
-      // Apply exact target placement on top of workingBoard (which preserves server order for all other tasks)
       const moved = moveTaskInBoard(workingBoard, taskId, targetColumnId, targetIndex);
       const finalBoard = moved.nextBoard;
 
-      // Always verify neighbor IDs against the final column order when cross-column drag already moved task during onDragOver
       const finalCol = finalBoard.columns.find((col) => col.id === targetColumnId);
       if (!finalCol) return;
       const finalIdx = finalCol.tasks.findIndex((task) => task.id === taskId);
@@ -698,12 +800,32 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
     );
   }
 
-  const displayedBoard = dragBoard ?? boardQuery.data;
-  const totalTasks = displayedBoard.columns.reduce((sum, col) => sum + col.tasks.length, 0);
+  const baseBoard = dragBoard ?? boardQuery.data;
+  const matchedTaskIds =
+    hasAppliedFilters && filteredTasksQuery.data
+      ? new Set(filteredTasksQuery.data.map((task) => task.id))
+      : null;
+
+  const displayedBoard: BoardDetailDto =
+    matchedTaskIds !== null
+      ? {
+          ...baseBoard,
+          columns: baseBoard.columns.map((col) => ({
+            ...col,
+            tasks: col.tasks.filter((task) => matchedTaskIds.has(task.id)),
+          })),
+        }
+      : baseBoard;
+
+  const totalTasks = baseBoard.columns.reduce((sum, col) => sum + col.tasks.length, 0);
+  const visibleTasks = displayedBoard.columns.reduce(
+    (sum, col) => sum + col.tasks.length,
+    0
+  );
   const columnIds = displayedBoard.columns.map((col) => `col:${col.id}`);
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 space-y-1">
           <Link
@@ -714,15 +836,15 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
             Back to {workspaceQuery.data?.name ?? 'workspace'}
           </Link>
           <h1 className="truncate text-2xl font-semibold tracking-tight">
-            {displayedBoard.title}
+            {baseBoard.title}
           </h1>
-          {displayedBoard.description && (
+          {baseBoard.description && (
             <p className="max-w-2xl text-sm text-muted-foreground">
-              {displayedBoard.description}
+              {baseBoard.description}
             </p>
           )}
           <p className="text-xs text-muted-foreground">
-            {displayedBoard.columns.length} columns · {totalTasks} tasks
+            {baseBoard.columns.length} columns · {totalTasks} tasks
             {!canManageBoard && ' · Drag tasks to update status'}
           </p>
         </div>
@@ -732,7 +854,28 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => boardQuery.refetch()}
+            onClick={() => setManageLabelsOpen(true)}
+          >
+            <TagIcon className="size-3.5" aria-hidden="true" />
+            Labels ({boardQuery.data.labels.length})
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setActivityDrawerOpen(true)}
+          >
+            <HistoryIcon className="size-3.5" aria-hidden="true" />
+            Activity
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              boardQuery.refetch();
+              if (hasAppliedFilters) filteredTasksQuery.refetch();
+            }}
             disabled={boardQuery.isFetching}
           >
             <RefreshCwIcon
@@ -767,6 +910,105 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
         </div>
       </div>
 
+      <div className="flex flex-col gap-2 rounded-xl border bg-card p-3">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-12">
+          <div className="relative lg:col-span-4">
+            <SearchIcon
+              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              aria-label="Search tasks"
+              placeholder="Search tasks by title or description..."
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              className="pl-8"
+            />
+          </div>
+
+          <div className="lg:col-span-2">
+            <select
+              aria-label="Filter by priority"
+              value={priorityFilter}
+              onChange={(e) => setPriorityFilter(e.target.value as TaskPriority | '')}
+              className="h-8 w-full rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              <option value="">All priorities</option>
+              {TASK_PRIORITY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="lg:col-span-3">
+            <select
+              aria-label="Filter by assignee"
+              value={assigneeFilter}
+              onChange={(e) => setAssigneeFilter(e.target.value)}
+              className="h-8 w-full rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              <option value="">All assignees</option>
+              {members.map((member) => (
+                <option key={member.userId} value={member.userId}>
+                  {member.user.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="lg:col-span-2">
+            <select
+              aria-label="Filter by label"
+              value={labelFilter}
+              onChange={(e) => setLabelFilter(e.target.value)}
+              className="h-8 w-full rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              <option value="">All labels</option>
+              {boardQuery.data.labels.map((label) => (
+                <option key={label.id} value={label.id}>
+                  {label.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center justify-end lg:col-span-1">
+            {isFilterActive && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={clearFilters}
+                className="w-full lg:w-auto"
+              >
+                <XIcon className="size-3.5" aria-hidden="true" />
+                Clear
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {isFilterActive && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <div className="flex items-center gap-2">
+              {filteredTasksQuery.isFetching ? (
+                <Loader2Icon className="size-3.5 animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>
+                {filteredTasksQuery.isError
+                  ? getApiErrorMessage(filteredTasksQuery.error, 'Filter failed.')
+                  : `Showing ${visibleTasks} of ${totalTasks} tasks`}
+              </span>
+            </div>
+            <Badge variant="outline" className="text-[11px] font-normal">
+              Drag-and-drop paused while filters are active
+            </Badge>
+          </div>
+        )}
+      </div>
+
       <DndContext
         id={dndId}
         sensors={sensors}
@@ -783,6 +1025,7 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
                 key={column.id}
                 column={column}
                 canManageColumns={canManageBoard}
+                dragDisabled={isFilterActive}
                 onOpenCreateTask={(col) => {
                   setEditingTask(null);
                   setTaskDialogColumn(col);
@@ -790,7 +1033,7 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
                 }}
                 onSelectTask={(task) => {
                   const col =
-                    displayedBoard.columns.find((c) => c.id === task.columnId) ?? null;
+                    baseBoard.columns.find((c) => c.id === task.columnId) ?? null;
                   setTaskDialogColumn(col);
                   setEditingTask(task);
                   setTaskDialogOpen(true);
@@ -897,6 +1140,26 @@ export function BoardView({ workspaceId, boardId }: BoardViewProps) {
         columnTitle={taskDialogColumn?.title}
         task={editingTask}
         members={members}
+        boardLabels={boardQuery.data.labels}
+        currentUserId={user?.id ?? ''}
+        myRole={myRole}
+        onLabelDeleted={handleLabelDeleted}
+      />
+
+      <ManageLabelsDialog
+        open={manageLabelsOpen}
+        onOpenChange={setManageLabelsOpen}
+        workspaceId={workspaceId}
+        boardId={boardId}
+        labels={boardQuery.data.labels}
+        onLabelDeleted={handleLabelDeleted}
+      />
+
+      <BoardActivityDrawer
+        open={activityDrawerOpen}
+        onClose={() => setActivityDrawerOpen(false)}
+        workspaceId={workspaceId}
+        boardId={boardId}
       />
 
       <Dialog

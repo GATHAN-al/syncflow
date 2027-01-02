@@ -5,6 +5,7 @@ import {
   ArrowLeftIcon,
   CircleAlertIcon,
   FolderKanbanIcon,
+  HistoryIcon,
   MailPlusIcon,
   SettingsIcon,
   UsersIcon,
@@ -12,6 +13,7 @@ import {
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
+import { ActivityFeed } from '@/components/kanban/ActivityFeed';
 import { WorkspaceBoardsSection } from '@/components/kanban/WorkspaceBoardsSection';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { Badge } from '@/components/ui/badge';
@@ -36,7 +38,7 @@ import {
   workspaceKeys,
 } from '@/lib/workspace-api';
 
-type WorkspaceTab = 'overview' | 'members' | 'invites' | 'settings';
+type WorkspaceTab = 'overview' | 'members' | 'invites' | 'activity' | 'settings';
 
 function WorkspaceDetailSkeleton() {
   return (
@@ -112,9 +114,11 @@ function WorkspaceDetailContent() {
       ? 'members'
       : rawTab === 'invites' && canManageInvites
         ? 'invites'
-        : rawTab === 'settings'
-          ? 'settings'
-          : 'overview';
+        : rawTab === 'activity'
+          ? 'activity'
+          : rawTab === 'settings'
+            ? 'settings'
+            : 'overview';
 
   function selectTab(nextTab: WorkspaceTab) {
     const href =
@@ -134,6 +138,7 @@ function WorkspaceDetailContent() {
     ...(canManageInvites
       ? [{ id: 'invites' as const, label: 'Invites', icon: MailPlusIcon }]
       : []),
+    { id: 'activity', label: 'Activity', icon: HistoryIcon },
     { id: 'settings', label: 'Settings', icon: SettingsIcon },
   ];
 
@@ -233,6 +238,20 @@ function WorkspaceDetailContent() {
 
       {activeTab === 'invites' && canManageInvites && (
         <WorkspaceInvitesTab workspaceId={workspace.id} />
+      )}
+
+      {activeTab === 'activity' && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Workspace activity</CardTitle>
+            <CardDescription>
+              Recent boards, columns, tasks, and comments across {workspace.name}.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ActivityFeed scope="workspace" workspaceId={workspace.id} />
+          </CardContent>
+        </Card>
       )}
 
       {activeTab === 'settings' && (

@@ -91,3 +91,29 @@ export interface MoveTaskResult {
     position: number;
   }>;
 }
+
+export interface TaskFilterParams {
+  search?: string;
+  priority?: TaskPriority;
+  assigneeId?: string;
+  labelId?: string;
+  columnId?: string;
+}
+
+export interface ActivityLogDto {
+  id: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  metadata: unknown;
+  workspaceId: string;
+  boardId: string | null;
+  userId: string | null;
+  createdAt: string;
+  user: PublicUserSummary | null;
+}
+
+export interface ActivityFeedResult {
+  items: ActivityLogDto[];
+  nextCursor: string | null;
+}

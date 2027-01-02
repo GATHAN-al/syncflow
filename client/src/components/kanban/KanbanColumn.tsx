@@ -42,6 +42,7 @@ interface KanbanColumnProps {
   onRenameColumn: (columnId: string, title: string) => Promise<void>;
   onRequestDeleteColumn: (column: ColumnWithTasksDto) => void;
   isOverlay?: boolean;
+  dragDisabled?: boolean;
 }
 
 export function KanbanColumn({
@@ -53,6 +54,7 @@ export function KanbanColumn({
   onRenameColumn,
   onRequestDeleteColumn,
   isOverlay = false,
+  dragDisabled = false,
 }: KanbanColumnProps) {
   const {
     attributes,
@@ -67,7 +69,7 @@ export function KanbanColumn({
       type: 'column',
       columnId: column.id,
     },
-    disabled: !canManageColumns || isOverlay,
+    disabled: !canManageColumns || isOverlay || dragDisabled,
   });
 
   const { setNodeRef: setDropRef, isOver } = useDroppable({
@@ -76,7 +78,7 @@ export function KanbanColumn({
       type: 'column-drop',
       columnId: column.id,
     },
-    disabled: isOverlay,
+    disabled: isOverlay || dragDisabled,
   });
 
   const [isRenaming, setIsRenaming] = useState(false);
@@ -155,13 +157,13 @@ export function KanbanColumn({
       ref={isOverlay ? undefined : setSortableRef}
       style={isOverlay ? undefined : style}
       className={cn(
-        'flex max-h-[calc(100vh-14.5rem)] w-80 shrink-0 flex-col rounded-xl border bg-muted/50',
+        'flex max-h-[calc(100vh-17rem)] w-80 shrink-0 flex-col rounded-xl border bg-muted/50',
         isDragging && 'opacity-40',
         isOverlay && 'rotate-1 border-primary/40 bg-muted shadow-xl ring-2 ring-primary/15'
       )}
     >
       <div className="flex items-center gap-1.5 px-3 py-2.5">
-        {canManageColumns && !isOverlay && (
+        {canManageColumns && !isOverlay && !dragDisabled && (
           <button
             type="button"
             aria-label={`Reorder column ${column.title}`}
@@ -252,7 +254,10 @@ export function KanbanColumn({
         ref={isOverlay ? undefined : setDropRef}
         className={cn(
           'flex min-h-24 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5 transition-colors',
-          isOver && !isOverlay && 'rounded-lg bg-primary/5 ring-1 ring-inset ring-primary/25'
+          isOver &&
+            !isOverlay &&
+            !dragDisabled &&
+            'rounded-lg bg-primary/5 ring-1 ring-inset ring-primary/25'
         )}
       >
         {isOverlay ? (
@@ -262,14 +267,19 @@ export function KanbanColumn({
         ) : (
           <SortableContext items={taskIds} strategy={verticalListSortingStrategy}>
             {column.tasks.map((task) => (
-              <SortableTaskCard key={task.id} task={task} onSelect={onSelectTask} />
+              <SortableTaskCard
+                key={task.id}
+                task={task}
+                onSelect={onSelectTask}
+                dragDisabled={dragDisabled}
+              />
             ))}
           </SortableContext>
         )}
 
         {column.tasks.length === 0 && !isAddingTask && (
           <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-border/80 px-3 py-6 text-center text-xs text-muted-foreground">
-            Drop tasks here
+            {dragDisabled ? 'No matching tasks' : 'Drop tasks here'}
           </div>
         )}
       </div>
@@ -356,7 +366,10 @@ export function KanbanColumn({
                 aria-label={`Create detailed task in ${column.title}`}
                 onClick={() => onOpenCreateTask(column)}
               >
-                <SlidersHorizontalIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                <SlidersHorizontalIcon
+                  className="size-3.5 text-muted-foreground"
+                  aria-hidden="true"
+                />
               </Button>
             </div>
           )}
