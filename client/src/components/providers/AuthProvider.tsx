@@ -17,6 +17,7 @@ import {
   setAccessToken,
   setAuthCallbacks,
 } from '@/lib/api';
+import { disconnectRealtimeSocket } from '@/lib/socket';
 import type { ApiSuccessResponse, AuthSessionData, AuthUser } from '@/types/auth';
 
 export interface LoginPayload {
@@ -54,6 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(session.user);
       },
       onAuthFailure: () => {
+        disconnectRealtimeSocket();
         setUser(null);
       },
     });
@@ -90,6 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         '/auth/login',
         payload
       );
+      disconnectRealtimeSocket();
       queryClient.clear();
       return applySession(res.data.data);
     },
@@ -102,6 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         '/auth/register',
         payload
       );
+      disconnectRealtimeSocket();
       queryClient.clear();
       return applySession(res.data.data);
     },
@@ -112,6 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await api.post('/auth/logout');
     } finally {
+      disconnectRealtimeSocket();
       setAccessToken(null);
       setUser(null);
       queryClient.clear();

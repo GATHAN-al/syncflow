@@ -24,8 +24,18 @@ interface SocketData {
   joinedBoards: Set<string>;
 }
 
-type SyncFlowIO = Server<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
-type SyncFlowSocket = Socket<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
+type SyncFlowIO = Server<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  Record<string, never>,
+  SocketData
+>;
+type SyncFlowSocket = Socket<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  Record<string, never>,
+  SocketData
+>;
 
 interface PresenceEntry {
   user: PresenceUser;
@@ -36,7 +46,7 @@ let ioInstance: SyncFlowIO | null = null;
 
 // boardId -> (userId -> { user, sockets })
 const boardPresence = new Map<string, Map<string, PresenceEntry>>();
-// boardId -> workspaceId (for cleanup when a workspace is deleted)
+// boardId -> workspaceId (for cleanup when a workspace is deleted or a member is removed)
 const boardToWorkspace = new Map<string, string>();
 
 function workspaceRoom(workspaceId: string): string {
@@ -102,6 +112,51 @@ async function assertWorkspaceMembership(workspaceId: string, userId: string): P
     userId,
   }).first();
   return Boolean(member);
+}
+
+async function evictNonMembersFromWorkspace(workspaceId: string): Promise<void> {
+  const io = ioInstance;
+  if (!io) return;
+
+  const wsRoom = workspaceRoom(workspaceId);
+  const sockets = await io.in(wsRoom).fetchSockets();
+  const membershipCache = new Map<string, boolean>();
+  const affectedBoards = new Set<string>();
+
+  const workspaceBoardIds: string[] = [];
+  for (const [boardId, wsId] of boardToWorkspace.entries()) {
+    if (wsId === workspaceId) workspaceBoardIds.push(boardId);
+  }
+
+  for (const remote of sockets) {
+    const userId = remote.data.user.id;
+    let isMember = membershipCache.get(userId);
+    if (isMember === undefined) {
+      isMember = await assertWorkspaceMembership(workspaceId, userId);
+      membershipCache.set(userId, isMember);
+    }
+
+    if (isMember) continue;
+
+    remote.leave(wsRoom);
+    const localSocket = io.sockets.sockets.get(remote.id);
+    localSocket?.data.joinedWorkspaces.delete(workspaceId);
+
+    for (const boardId of workspaceBoardIds) {
+      const bRoom = boardRoom(boardId);
+      if (remote.rooms.has(bRoom)) {
+        remote.leave(bRoom);
+        localSocket?.data.joinedBoards.delete(boardId);
+        if (removePresence(boardId, userId, remote.id)) {
+          affectedBoards.add(boardId);
+        }
+      }
+    }
+  }
+
+  for (const boardId of affectedBoards) {
+    broadcastPresence(boardId);
+  }
 }
 
 export function getSocketIdFromRequest(req: Request): string | undefined {
@@ -352,6 +407,10 @@ export function emitWorkspaceChanged(
 
   if (payload.change === 'deleted') {
     evictWorkspaceRooms(payload.workspaceId);
+  } else if (payload.change === 'member_removed') {
+    void evictNonMembersFromWorkspace(payload.workspaceId).catch((err) => {
+      console.error('[socket] evictNonMembersFromWorkspace error:', err);
+    });
   }
 }
 
