@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import authRouter from './auth.routes.js';
+import workspaceRouter from './workspace.routes.js';
 
 const apiRouter = Router();
 
@@ -12,5 +13,6 @@ apiRouter.get('/health', (_req: Request, res: Response) => {
 });
 
 apiRouter.use('/auth', authRouter);
+apiRouter.use('/workspaces', workspaceRouter);
 
 export default apiRouter;
